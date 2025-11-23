@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+motor
+pymongo
+passlib[bcrypt]
+python-multipart
+google-generativeai
+python-dotenv
