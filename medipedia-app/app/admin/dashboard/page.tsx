@@ -31,6 +31,7 @@ import {
   Send,
   Bot,
   User,
+  Trash2,
 } from "lucide-react"
 
 interface QueryStat {
@@ -46,6 +47,42 @@ interface ChatMessage {
   content: string
   timestamp: Date
   references?: string[]
+}
+
+// Convert markdown-like content to HTML
+function formatMessageContent(content: string): string {
+  if (!content) return ''
+  
+  let html = content
+  
+  // Convert **bold** to <strong>
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+  
+  // Convert *italic* to <em>
+  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>')
+  
+  // Convert bullet points (• or -) to proper list items
+  html = html.replace(/^[•\-]\s+(.+)$/gm, '<li>$1</li>')
+  
+  // Wrap consecutive list items in <ul>
+  html = html.replace(/(<li>.*<\/li>\s*)+/g, (match) => `<ul class="list-disc ml-4 my-2">${match}</ul>`)
+  
+  // Convert line breaks to <br> but preserve paragraph spacing
+  html = html.replace(/\n\n/g, '</p><p class="mb-2">')
+  html = html.replace(/\n/g, '<br/>')
+  
+  // Wrap in paragraph if not already wrapped
+  if (!html.startsWith('<')) {
+    html = `<p class="mb-2">${html}</p>`
+  }
+  
+  // Style references section
+  html = html.replace(/References:/gi, '<strong class="block mt-3 mb-1">References:</strong>')
+  
+  // Style confidence line
+  html = html.replace(/Confidence:\s*(\d+%)/gi, '<span class="block mt-2 text-xs opacity-75">Confidence: $1</span>')
+  
+  return html
 }
 
 export default function AdminDashboard() {
@@ -206,17 +243,82 @@ export default function AdminDashboard() {
     }
   }
 
+  const fetchChatHistory = async () => {
+    try {
+      const history = await APIService.getAllChatHistory()
+      
+      // Transform chat history to query stats format and sort by timestamp (newest first)
+      const queryStats = history
+        .map((msg: any) => ({
+          id: msg.message_id || `query-${msg.timestamp}`,
+          user_id: msg.user_id || "user",
+          query: msg.query,
+          timestamp: msg.timestamp,
+          response_time: 1.0, // Default response time
+        }))
+        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      
+      setQueries(queryStats)
+      setStats((prev) => ({ ...prev, totalQueries: history.length }))
+    } catch (error) {
+      console.error("Error fetching chat history:", error)
+    }
+  }
+
+  const fetchUsers = async () => {
+    try {
+      const usersData = await APIService.getAllUsers()
+      setUsers(usersData)
+      setStats((prev) => ({ ...prev, totalUsers: usersData.length }))
+    } catch (error) {
+      console.error("Error fetching users:", error)
+    }
+  }
+
+  const handleDeleteUser = async (userId: string, userEmail: string) => {
+    if (!confirm(`Are you sure you want to delete user "${userEmail}"?`)) return
+
+    setIsLoading(true)
+    try {
+      const result = await APIService.deleteUser(userId)
+      if (result.success) {
+        setMessage({ type: "success", text: result.message })
+        fetchUsers()
+      } else {
+        setMessage({ type: "error", text: result.message })
+      }
+    } catch (error) {
+      setMessage({ type: "error", text: "Failed to delete user" })
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleDeleteQuery = async (queryId: string) => {
+    if (!confirm(`Are you sure you want to delete this query?`)) return
+
+    setIsLoading(true)
+    try {
+      const result = await APIService.deleteQuery(queryId)
+      if (result.success) {
+        setMessage({ type: "success", text: result.message })
+        fetchChatHistory()
+      } else {
+        setMessage({ type: "error", text: result.message })
+      }
+    } catch (error) {
+      setMessage({ type: "error", text: "Failed to delete query" })
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
   useEffect(() => {
     fetchDocuments()
-    setUsers([
-      { id: "1", email: "admin@uol.edu.pk", role: "admin", created_at: "2024-01-01" },
-    ])
-    setQueries([
-      { user_id: "2", query: "What is Reinforcement Learning?", timestamp: "2024-02-15T10:30:00Z", response_time: 1.2 },
-      { user_id: "3", query: "Machine Learning algorithms", timestamp: "2024-02-15T11:45:00Z", response_time: 0.8 },
-      { user_id: "2", query: "Deep Learning applications", timestamp: "2024-02-15T14:20:00Z", response_time: 1.5 },
-    ])
-    setStats((prev) => ({ ...prev, totalUsers: 3, totalQueries: 3, recentUploads: 2 }))
+    fetchChatHistory() // Fetch real chat history
+    fetchUsers() // Fetch real users
+    
+    setStats((prev) => ({ ...prev, recentUploads: 0 }))
 
     setChatMessages([
       {
@@ -369,20 +471,40 @@ export default function AdminDashboard() {
                   </CardHeader>
                   <CardContent>
                     <div className="space-y-4">
-                      {users.map((user, index) => (
-                        <div key={index} className="flex items-center justify-between p-4 border rounded-lg">
-                          <div className="flex items-center gap-3">
-                            <Users className="w-5 h-5 text-primary" />
-                            <div>
-                              <p className="font-medium">{user.email}</p>
-                              <p className="text-sm text-muted-foreground">
-                                Created: {user.created_at ? new Date(user.created_at).toLocaleDateString() : "N/A"}
-                              </p>
+                      {users.length === 0 ? (
+                        <div className="text-center py-12">
+                          <Users className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+                          <p className="text-muted-foreground">No users found</p>
+                        </div>
+                      ) : (
+                        users.map((user, index) => (
+                          <div key={index} className="flex items-center justify-between p-4 border rounded-lg hover:shadow-md transition-shadow">
+                            <div className="flex items-center gap-3 flex-1">
+                              <Users className="w-5 h-5 text-primary" />
+                              <div className="flex-1">
+                                <p className="font-medium">{user.email}</p>
+                                <p className="text-sm text-muted-foreground">
+                                  Created: {user.created_at ? new Date(user.created_at).toLocaleDateString() : "N/A"}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Badge variant={user.role === "admin" ? "default" : "secondary"}>{user.role}</Badge>
+                              {user.role !== "admin" && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleDeleteUser(user.id, user.email)}
+                                  disabled={isLoading}
+                                  className="text-destructive hover:text-destructive"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                              )}
                             </div>
                           </div>
-                          <Badge variant={user.role === "admin" ? "default" : "secondary"}>{user.role}</Badge>
-                        </div>
-                      ))}
+                        ))
+                      )}
                     </div>
                   </CardContent>
                 </Card>
@@ -393,30 +515,66 @@ export default function AdminDashboard() {
             <TabsContent value="queries" className="space-y-6">
               <Card>
                 <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <Search className="w-5 h-5" />
-                    Query History
-                  </CardTitle>
-                  <CardDescription>Monitor all AI queries made by users</CardDescription>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <CardTitle className="flex items-center gap-2">
+                        <Search className="w-5 h-5" />
+                        Query History
+                      </CardTitle>
+                      <CardDescription>Monitor all AI queries made by users (sorted by most recent)</CardDescription>
+                    </div>
+                    <Button onClick={fetchChatHistory} variant="outline" size="sm">
+                      Refresh
+                    </Button>
+                  </div>
                 </CardHeader>
                 <CardContent>
-                  <div className="space-y-4">
-                    {queries.map((query, index) => (
-                      <div key={index} className="p-4 border rounded-lg">
-                        <div className="flex items-start justify-between mb-2">
-                          <p className="font-medium">{query.query}</p>
-                          <Badge variant="outline">{query.response_time}s</Badge>
+                  <ScrollArea className="h-[600px]">
+                    <div className="space-y-4 pr-4">
+                      {queries.length === 0 ? (
+                        <div className="text-center py-12">
+                          <MessageSquare className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+                          <p className="text-muted-foreground">No queries found yet</p>
+                          <p className="text-sm text-muted-foreground mt-2">
+                            Query history will appear here once users start asking questions
+                          </p>
                         </div>
-                        <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                          <span>User: {query.user_id}</span>
-                          <span className="flex items-center gap-1">
-                            <Calendar className="w-4 h-4" />
-                            {new Date(query.timestamp).toLocaleString()}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ) : (
+                        queries.map((query, index) => (
+                          <div key={index} className="p-4 border rounded-lg hover:shadow-md transition-shadow">
+                            <div className="flex items-start justify-between mb-2">
+                              <p className="font-medium flex-1">{query.query}</p>
+                              <div className="flex items-center gap-2 ml-2 flex-shrink-0">
+                                <Badge variant="outline">
+                                  {query.response_time}s
+                                </Badge>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleDeleteQuery(query.id)}
+                                  disabled={isLoading}
+                                  className="text-destructive hover:text-destructive h-7 w-7 p-0"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </Button>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                              <span className="flex items-center gap-1">
+                                <Calendar className="w-4 h-4" />
+                                {new Date(query.timestamp).toLocaleString()}
+                              </span>
+                              <Badge variant="secondary" className="text-xs">
+                                {new Date(query.timestamp).toLocaleDateString() === new Date().toLocaleDateString()
+                                  ? "Today"
+                                  : new Date(query.timestamp).toLocaleDateString()}
+                              </Badge>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </ScrollArea>
                 </CardContent>
               </Card>
             </TabsContent>
@@ -437,9 +595,9 @@ export default function AdminDashboard() {
                     <div className="space-y-4">
                       {chatMessages.map((message) => (
                         <div key={message.id} className="space-y-3">
-                          <div className={`flex gap-3 ${message.type === "user" ? "justify-end" : "justify-start"}`}>
-                            <div
-                              className={`flex gap-3 max-w-[80%] ${message.type === "user" ? "flex-row-reverse" : "flex-row"}`}
+                            <div 
+                              className={`flex gap-3 ${message.type === "user" ? "flex-row-reverse justify-end" : "flex-row justify-start"}`}
+                              style={{ maxWidth: '100%' }}
                             >
                               <div
                                 className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${
@@ -453,21 +611,36 @@ export default function AdminDashboard() {
                                 )}
                               </div>
                               <div
-                                className={`rounded-lg p-3 ${
+                                className={`rounded-lg p-4 ${
                                   message.type === "user"
                                     ? "bg-primary text-primary-foreground"
                                     : "bg-muted text-muted-foreground"
                                 }`}
+                                style={{ 
+                                  wordBreak: 'break-word',
+                                  overflowWrap: 'break-word',
+                                  maxWidth: 'calc(100% - 3rem)',
+                                  minWidth: '200px'
+                                }}
                               >
-                                <p className="text-sm whitespace-pre-wrap">{message.content}</p>
-                                {message.references && (
+                                <div 
+                                  className="text-sm prose prose-sm max-w-none dark:prose-invert prose-p:break-words prose-li:break-words"
+                                  style={{ 
+                                    wordBreak: 'break-word',
+                                    overflowWrap: 'anywhere'
+                                  }}
+                                  dangerouslySetInnerHTML={{ __html: formatMessageContent(message.content) }}
+                                />
+                                {message.references && message.references.length > 0 && (
                                   <div className="mt-3 pt-2 border-t border-muted-foreground/20">
                                     <p className="text-xs font-medium mb-1">References:</p>
-                                    {message.references.map((ref, index) => (
-                                      <p key={index} className="text-xs opacity-80">
-                                        • {ref}
-                                      </p>
-                                    ))}
+                                    <ul className="list-disc ml-4">
+                                      {message.references.map((ref, index) => (
+                                        <li key={index} className="text-xs opacity-80 break-words">
+                                          {ref}
+                                        </li>
+                                      ))}
+                                    </ul>
                                   </div>
                                 )}
                                 <p
@@ -479,7 +652,6 @@ export default function AdminDashboard() {
                                 </p>
                               </div>
                             </div>
-                          </div>
                         </div>
                       ))}
                     </div>

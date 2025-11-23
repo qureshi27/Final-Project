@@ -26,6 +26,42 @@ interface Message {
   relatedQueries?: string[]
 }
 
+// Convert markdown-like content to HTML
+function formatMessageContent(content: string): string {
+  if (!content) return ''
+  
+  let html = content
+  
+  // Convert **bold** to <strong>
+  html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+  
+  // Convert *italic* to <em>
+  html = html.replace(/\*(.+?)\*/g, '<em>$1</em>')
+  
+  // Convert bullet points (• or -) to proper list items
+  html = html.replace(/^[•\-]\s+(.+)$/gm, '<li>$1</li>')
+  
+  // Wrap consecutive list items in <ul>
+  html = html.replace(/(<li>.*<\/li>\s*)+/g, (match) => `<ul class="list-disc ml-4 my-2">${match}</ul>`)
+  
+  // Convert line breaks to <br> but preserve paragraph spacing
+  html = html.replace(/\n\n/g, '</p><p class="mb-2">')
+  html = html.replace(/\n/g, '<br/>')
+  
+  // Wrap in paragraph if not already wrapped
+  if (!html.startsWith('<')) {
+    html = `<p class="mb-2">${html}</p>`
+  }
+  
+  // Style references section
+  html = html.replace(/References:/gi, '<strong class="block mt-3 mb-1">References:</strong>')
+  
+  // Style confidence line
+  html = html.replace(/Confidence:\s*(\d+%)/gi, '<span class="block mt-2 text-xs opacity-75">Confidence: $1</span>')
+  
+  return html
+}
+
 export default function UserDashboard() {
   const { user } = useAuth()
   const [messages, setMessages] = useState<Message[]>([])
@@ -238,7 +274,10 @@ ${response.references.map((ref) => `• ${ref}`).join("\n")}
                                 className={`flex gap-3 ${message.type === "user" ? "justify-end" : "justify-start"}`}
                               >
                                 <div
-                                  className={`flex gap-3 max-w-[80%] ${message.type === "user" ? "flex-row-reverse" : "flex-row"}`}
+                                  className={`flex gap-3 ${message.type === "user" ? "flex-row-reverse" : "flex-row"} ${
+                                    message.type === "user" ? "justify-end" : "justify-start"
+                                  }`}
+                                  style={{ maxWidth: '100%' }}
                                 >
                                   <div
                                     className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${
@@ -252,11 +291,17 @@ ${response.references.map((ref) => `• ${ref}`).join("\n")}
                                     )}
                                   </div>
                                   <div
-                                    className={`rounded-lg p-3 ${
+                                    className={`rounded-lg p-4 ${
                                       message.type === "user"
                                         ? "bg-primary text-primary-foreground"
                                         : "bg-muted text-muted-foreground"
                                     }`}
+                                    style={{ 
+                                      wordBreak: 'break-word',
+                                      overflowWrap: 'break-word',
+                                      maxWidth: 'calc(100% - 3rem)',
+                                      minWidth: '200px'
+                                    }}
                                   >
                                     {message.isLoading ? (
                                       <div className="flex items-center gap-2">
@@ -264,7 +309,14 @@ ${response.references.map((ref) => `• ${ref}`).join("\n")}
                                         <span>Thinking...</span>
                                       </div>
                                     ) : (
-                                      <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                                      <div 
+                                        className="text-sm prose prose-sm max-w-none dark:prose-invert prose-p:break-words prose-li:break-words"
+                                        style={{ 
+                                          wordBreak: 'break-word',
+                                          overflowWrap: 'anywhere'
+                                        }}
+                                        dangerouslySetInnerHTML={{ __html: formatMessageContent(message.content) }}
+                                      />
                                     )}
                                     <p
                                       className={`text-xs mt-2 ${
